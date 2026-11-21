@@ -245,6 +245,41 @@ curl -X POST \
 }
 ```
 
+## 📬 邮件通知接口 `/mail`
+
+在原有 `/wxsend` 之外，额外提供 `/mail`，用于直接承接邮件服务的收信回调（已在 [cloud-mail](https://github.com/maillab/cloud-mail) 上验证）。
+
+区别只在请求体：`/wxsend` 要求你自己提供 `title` 与 `content`；`/mail` 会从邮件字段里自动拼出标题和正文。
+
+**请求**
+
+```bash
+curl -X POST "https://你的服务/mail" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: <API_TOKEN>" \
+  -d '{
+    "sendEmail": "noreply@github.com",
+    "sendName": "GitHub",
+    "toEmail": "admin@example.com",
+    "subject": "Please verify your device",
+    "text": "Your verification code is 483920.",
+    "content": "<p>Your verification code is <b>483920</b>.</p>",
+    "code": "483920"
+  }'
+```
+
+**字段映射**
+
+| 推送字段 | 取值来源 |
+| --- | --- |
+| `title` | `发件人名 · 主题`（截断到 64 字符）；请求里显式传 `title` 则优先用你的 |
+| `content` | 依次拼接「发件人 / 收件人 / 主题 / 验证码」，再加正文 |
+| 正文 | 优先 `text`（纯文本）；没有时把 `content` 的 HTML 去标签后使用 |
+
+鉴权、模板、重试、返回格式与 `/wxsend` 完全一致。回调方不方便加自定义 header 时，`token` 也可以写在查询参数上：`/mail?token=<API_TOKEN>`。
+
+**在 cloud-mail 里配置**：系统设置 → Webhook 通知 → URL 填 `https://你的服务/mail`，密钥填 `API_TOKEN`，开启开关即可。这样任意收件人收到邮件都会推送一条。
+
 ## 🛡️ 测试账号保活 (可选)
 
 如果您长时间不会通过本服务收到消息（例如低频使用），微信可能因测试账号长期不活跃而将其回收作废。此时可以开启**保活心跳**：Worker 会通过 Cron Trigger 定时运行，每隔指定天数自动给自己发送一条测试消息，以此保持测试账号活跃，同时也能在账号失效时通过日志及时发现。

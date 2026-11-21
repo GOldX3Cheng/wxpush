@@ -1,3 +1,54 @@
+// ===== 邮件回调支持（供 /mail 路由使用）=====
+// 去掉 HTML 标签，保留可读文本；<style>/<script> 整段丢弃
+function stripTags(input) {
+  return String(input || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&amp;/gi, '&')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function truncateText(input, max) {
+  const s = String(input || '').trim();
+  if (s.length <= max) return s;
+  return s.slice(0, max - 1) + '…';
+}
+
+// 把邮件回调的字段（cloud-mail 等）拼成推送模板需要的 title / content
+// cloud-mail 的 body：emailId, sendEmail, sendName, toEmail, toName, subject, text, content(HTML), code, createTime
+function mailToMessage(p) {
+  const from = p.sendEmail || p.from || p.fromEmail || '';
+  const fromName = p.sendName || p.name || p.fromName || '';
+  const to = p.toEmail || p.to || p.toEmailAddress || '';
+  const subject = p.subject || '';
+  const body = (p.text && String(p.text).trim()) || stripTags(p.content || p.html || '');
+
+  const title = p.title || truncateText(
+    `${fromName || from || '新邮件'} · ${subject || '(无主题)'}`,
+    64
+  );
+
+  const lines = [];
+  if (from) lines.push(`发件人：${fromName ? `${fromName} <${from}>` : from}`);
+  if (to) lines.push(`收件人：${to}`);
+  if (subject) lines.push(`主题：${subject}`);
+  if (p.code) lines.push(`验证码：${p.code}`);
+  if (body) lines.push('', truncateText(body, 800));
+
+  return { title, content: lines.join('\n') || '(邮件无正文)' };
+}
+// ===== 邮件回调支持结束 =====
+
 // NEW: Helper function to extract parameters from any request type
 async function getParams(request) {
   const { searchParams } = new URL(request.url);
@@ -456,9 +507,9 @@ export default {
       return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
     }
     // If path is a single segment like '/<token>', serve an interactive test page
-    // but ignore reserved paths like '/wxsend' and '/index.html'
+    // but ignore reserved paths like '/wxsend', '/mail' and '/index.html'
     const singleSeg = url.pathname.match(/^\/([^\/]+)\/?$/);
-    if (singleSeg && singleSeg[1] && singleSeg[1] !== 'wxsend' && singleSeg[1] !== 'index.html') {
+    if (singleSeg && singleSeg[1] && singleSeg[1] !== 'wxsend' && singleSeg[1] !== 'mail' && singleSeg[1] !== 'index.html') {
       const rawTokenFromPath = singleSeg[1];
 
       // 1. Authenticate the token first
@@ -690,10 +741,17 @@ export default {
       return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
     }
 
-    // Route: only handle message sending on '/wxsend'
-    if (url.pathname === '/wxsend') {
+    // Route: 消息推送。'/wxsend' 走通用格式，'/mail' 兼容邮件服务的回调格式
+    if (url.pathname === '/wxsend' || url.pathname === '/mail') {
       // MODIFIED: Use the new helper function to get all parameters
       const params = await getParams(request);
+
+      // '/mail'：把邮件字段映射成 title / content，正文优先取纯文本
+      if (url.pathname === '/mail') {
+        const msg = mailToMessage(params);
+        params.title = msg.title;
+        params.content = msg.content;
+      }
 
       // MODIFIED: Read parameters from the unified 'params' object
       const content = params.content;
