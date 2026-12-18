@@ -16,11 +16,13 @@ jobs:
   sync-and-deploy:
     name: Sync upstream then deploy if changed
     runs-on: ubuntu-latest
-    if: ${{ github.event.repository.fork }}
+    # Scheduled/manual runs must always update and deploy the fork's main branch.
+    if: ${{ github.event.repository.fork && github.ref == 'refs/heads/main' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
           # 必须给 checkout 传 PAT：它会把凭据写进 git remote，
           # GITHUB_TOKEN 无法推送 .github/workflows/ 变更（上游改 CI 时会同步失败）
@@ -32,8 +34,9 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add upstream https://github.com/frankiejun/wxpush.git
-          git fetch upstream main
+          git remote add upstream https://github.com/frankiejun/wxpush.git 2>/dev/null || \
+            git remote set-url upstream https://github.com/frankiejun/wxpush.git
+          git fetch --no-tags upstream main
 
           if git merge-base --is-ancestor upstream/main HEAD; then
             echo "Upstream is already contained in HEAD; no sync or deploy needed."
@@ -42,9 +45,16 @@ jobs:
           fi
 
           echo "New upstream commits found; merging into main."
-          git merge --no-edit upstream/main
-          git merge-base --is-ancestor upstream/main HEAD
-          git push origin main
+          if ! git merge --no-edit upstream/main; then
+            echo "::error::Upstream merge conflict. No push or deployment will run."
+            git merge --abort || true
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor upstream/main HEAD; then
+            echo "::error::Upstream main is not contained in the merge result. Refusing to push."
+            exit 1
+          fi
+          git push origin HEAD:main
           echo "has_new_commits=true" >> "$GITHUB_OUTPUT"
 
       # 门禁：上游有新版 或 手动触发 才部署
